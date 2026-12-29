@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/css/bootstrap.min.css"
+    integrity="sha384-Vkoo8x4CGsO3+Hhxv8T/Q5PaXtkKtu6ug5TOeNV6gBiFeWPGFN9MuhOf23Q9Ifjh"
+    crossorigin="anonymous">
+</head>
+<body>
+  <div class="embed-responsive embed-responsive-16by9">
+    <div id="talent"></div>
+  </div>
+
+  <script src="URLUtils.js"></script>
+  <script>
+    // Experimental Talent player. The live talentYT.html is not changed.
+    if (localStorage.getItem("talentStart") === null) {
+      localStorage.setItem(
+        "talentStart",
+        URLUtils.YT.getStartTimeFromURL(localStorage.getItem("talentURL"))
+      );
+    }
+
+    var talentVideoId = URLUtils.YT.getVideoIdFromURL(localStorage.getItem("talentURL"));
+    var talentStart = parseInt(localStorage.getItem("talentStart"), 10);
+    if (!Number.isFinite(talentStart) || talentStart < 0) talentStart = 0;
+
+    var player;
+    var talentCued = false;
+    var pendingPlay = false;
+    var firedCues = Object.create(null);
+    var cueKeys = [];
+
+    for (var i = 0; i < sessionStorage.length; i++) {
+      var key = sessionStorage.key(i);
+      if (key !== null && Number.isFinite(Number(key))) cueKeys.push(key);
+    }
+    cueKeys.sort(function(a, b) { return Number(a) - Number(b); });
+
+    var tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    var firstScriptTag = document.getElementsByTagName("script")[0];
+    firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player("talent", {
+        playerVars: {
+          enablejsapi: 1,
+          autoplay: 0,
+          controls: 1,
+          rel: 0,
+          origin: location.origin,
+          start: talentStart
+        },
+        videoId: talentVideoId,
+        events: {
+          onReady: onPlayerReady,
+          onStateChange: onPlayerStateChange,
+          onError: function(event) {
+            console.warn("Reactor Hub experimental Talent player error:", event.data);
+          }
+        }
+      });
+    }
+
+    function onPlayerReady(event) {
+      event.target.setVolume(Number(localStorage.getItem("talentVOL")) || 50);
+
+      // Explicitly cue the selected video before the reaction reaches its cue point.
+      // This is the main behavior being tested in this separate page.
+      event.target.cueVideoById({
+        videoId: talentVideoId,
+        startSeconds: talentStart,
+        suggestedQuality: "large"
+      });
+
+      window.cueTimer = window.setInterval(checkCues, 100);
+    }
+
+    function onPlayerStateChange(event) {
+      if (event.data === YT.PlayerState.CUED) {
+        talentCued = true;
+        if (pendingPlay) {
+          pendingPlay = false;
+          player.playVideo();
+        }
+      }
+    }
+
+    function runCommand(command) {
+      switch (command) {
+        case "play":
+          if (talentCued || player.getPlayerState() === YT.PlayerState.CUED ||
+              player.getPlayerState() === YT.PlayerState.PAUSED) {
+            player.playVideo();
+          } else {
+            pendingPlay = true;
+          }
+          break;
+        case "pause":
+          pendingPlay = false;
+          player.pauseVideo();
+          break;
+        case "stop":
+          pendingPlay = false;
+          player.stopVideo();
+          break;
+      }
+    }
+
+    function checkCues() {
+      var reactionTime = Number(localStorage.getItem("reactortimer"));
+      if (!Number.isFinite(reactionTime)) return;
+
+      for (var i = 0; i < cueKeys.length; i++) {
+        var cueKey = cueKeys[i];
+        var cueTime = Number(cueKey);
+
+        // Fire each command once, on the first timer check at or after its cue.
+        if (!firedCues[cueKey] && reactionTime >= cueTime) {
+          firedCues[cueKey] = true;
+          runCommand(sessionStorage.getItem(cueKey));
+        }
+      }
+    }
+  </script>
+</body>
+</html>
